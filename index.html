@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Héros — démo PixelSpriteEngine</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #0b0d14; color: #cfd6e6; font: 14px/1.4 system-ui, sans-serif; }
+  body { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; }
+  canvas { width: min(96vw, 1280px); height: auto; image-rendering: pixelated; background: #1b2030; border-radius: 8px; }
+  #bar { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; padding: 0 8px; }
+  button { background: #232a3f; color: #cfd6e6; border: 1px solid #3a4466; border-radius: 6px; padding: 10px 14px; font: inherit; min-height: 44px; }
+  button.on { background: #3b4a8a; border-color: #7f93ff; }
+  #msg { opacity: .7; }
+</style>
+</head>
+<body>
+<canvas id="c" width="640" height="320"></canvas>
+<div id="bar"></div>
+<div id="msg">Chargement des héros…</div>
+
+<script type="module">
+import { PixelSpriteEngine, HERO_CONFIGS } from './PixelSpriteEngine.js';
+
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+ctx.imageSmoothingEnabled = false;
+
+const engine = new PixelSpriteEngine();
+
+// Une entité par héros, alignées sur le sol
+const ids = Object.keys(HERO_CONFIGS);
+const entities = ids.map((id, i) => ({
+  heroId: id,
+  x: 70 + i * 125,
+  y: 250,
+  state: 'idle',
+  dir: 'down',
+  animTime: 0
+}));
+
+// Calque de lumière (lightmap) : sombre, troué par des lueurs
+const light = document.createElement('canvas');
+light.width = canvas.width; light.height = canvas.height;
+const lctx = light.getContext('2d');
+function drawLightmap() {
+  lctx.globalCompositeOperation = 'source-over';
+  lctx.fillStyle = 'rgba(8, 10, 28, 0.5)';
+  lctx.fillRect(0, 0, light.width, light.height);
+  lctx.globalCompositeOperation = 'destination-out';
+  for (const e of entities) {
+    const g = lctx.createRadialGradient(e.x, e.y - 40, 6, e.x, e.y - 40, 90);
+    g.addColorStop(0, 'rgba(0,0,0,0.9)');
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    lctx.fillStyle = g;
+    lctx.fillRect(e.x - 90, e.y - 130, 180, 180);
+  }
+  lctx.globalCompositeOperation = 'source-over';
+}
+
+// Contrôles d'état
+const STATES = [
+  ['idle', 'down', 'Repos'],
+  ['walk', 'right', 'Marche →'],
+  ['walk', 'left', '← Marche'],
+  ['walk', 'up', 'Marche ↑'],
+  ['attack', 'right', 'Attaque'],
+  ['guard', 'down', 'Garde'],
+  ['dash', 'right', 'Dash']
+];
+const bar = document.getElementById('bar');
+let current = 0;
+function setState(i) {
+  current = i;
+  const [state, dir] = STATES[i];
+  for (const e of entities) { e.state = state; e.dir = dir; e.animTime = 0; }
+  [...bar.children].forEach((b, k) => b.classList.toggle('on', k === i));
+}
+STATES.forEach(([, , label], i) => {
+  const b = document.createElement('button');
+  b.textContent = label;
+  b.onclick = () => { auto = false; setState(i); };
+  bar.appendChild(b);
+});
+let auto = true;
+
+// Boucle
+let last = performance.now();
+let autoTimer = 0;
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  for (const e of entities) e.animTime += dt;
+
+  if (auto) {
+    autoTimer += dt;
+    if (autoTimer > 2.2) { autoTimer = 0; setState((current + 1) % STATES.length); }
+  }
+
+  // Fond + sol
+  ctx.fillStyle = '#1b2030';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = '#252c42';
+  ctx.fillRect(0, 252, canvas.width, canvas.height - 252);
+
+  // Passe 1 : base
+  for (const e of entities) engine.drawBase(ctx, e, 2);
+
+  // Lightmap
+  drawLightmap();
+  ctx.drawImage(light, 0, 0);
+
+  // Passe 2 : lueurs magiques / smears, au-dessus du lightmap
+  for (const e of entities) engine.drawEmissive(ctx, e, 2);
+
+  requestAnimationFrame(frame);
+}
+
+try {
+  await engine.preloadAllHeroes();
+  document.getElementById('msg').textContent = 'Touche un bouton pour changer l’animation (sinon ça défile tout seul).';
+  setState(0);
+  window.__ready = true;
+  requestAnimationFrame(frame);
+} catch (err) {
+  document.getElementById('msg').textContent = 'Erreur de chargement : ' + (err && err.message || err);
+  console.error(err);
+}
+</script>
+</body>
+</html>
